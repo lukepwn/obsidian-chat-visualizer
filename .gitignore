@@ -1,0 +1,7 @@
+# Personal local config (contains local Obsidian vault path)
+config.json
+
+# OS / Editor artifacts
+.DS_Store
+Thumbs.db
+*.log

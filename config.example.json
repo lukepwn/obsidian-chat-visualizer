@@ -1,0 +1,11 @@
+{
+  "vaultPath": "",
+  "exportSubfolder": "Antigravity/Conversations",
+  "includeThinking": false,
+  "maxCardChars": 900,
+  "updateIndex": true,
+  "defaultTags": [
+    "antigravity",
+    "antigravity/conversation"
+  ]
+}
