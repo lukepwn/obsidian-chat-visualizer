@@ -7,7 +7,7 @@ created: {{date}}
 exported_at: "{{exported_at}}"
 model: "{{model}}"
 turns: {{turns}}
-tool_calls: {{tool_calls}}
+phases: {{phases_count}}
 canvas: "[[{{canvas_filename}}]]"
 source: antigravity
 tags:
@@ -16,21 +16,20 @@ tags:
 
 # {{title}}
 
-> [!tip] Visual Flow
-> Open the interactive turn-by-turn board: **[[{{canvas_filename}}]]**
-> Browse all exports: **[[_Index|All Antigravity Conversations]]**
+> [!summary] TL;DR
+> {{tldr}}
+>
+> **Visual Board:** [[{{canvas_filename}}]] · **All Exports:** [[_Index|Antigravity Index]]
 
-## Overview
+| Date | Model | Turns | Phases | Artifacts |
+| :--- | :--- | :---: | :---: | :--- |
+| `{{date}}` | `{{model}}` | {{turns}} | {{phases_count}} | {{artifacts_inline}} |
 
-| Property | Value |
-| :--- | :--- |
-| **Date** | `{{date}}` |
-| **Conversation ID** | `{{conversation_id}}` |
-| **Model** | `{{model}}` |
-| **Turns** | {{turns}} |
-| **Tool Calls** | {{tool_calls}} |
-| **Artifacts** | {{artifacts_inline}} |
+{{decisions_section}}
 
-## Conversation Flow
+## Journey (At a Glance)
 
-{{turns_markdown}}
+{{phases_markdown}}
+
+{{next_steps_section}}
+{{transcript_section}}

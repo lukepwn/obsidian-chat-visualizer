@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Antigravity Conversation -> Obsidian Markdown + JSON Canvas (.canvas) Exporter
+ * Antigravity Conversation -> Obsidian Concise Summary + JSON Canvas (.canvas) Exporter
  * Zero-dependency Node.js (v20+) ESM script.
  */
 
@@ -63,7 +63,8 @@ export function loadConfig(configPath = CONFIG_PATH, examplePath = EXAMPLE_CONFI
     vaultPath: "",
     exportSubfolder: "Antigravity/Conversations",
     includeThinking: false,
-    maxCardChars: 900,
+    includeTranscript: false,
+    maxCardChars: 320,
     updateIndex: true,
     defaultTags: ["antigravity", "antigravity/conversation"],
   };
@@ -117,7 +118,6 @@ export function extractUserRequest(rawContent) {
   const reqMatch = text.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i);
   const userReq = reqMatch ? reqMatch[1].trim() : "";
 
-  // Preserve artifact comments or approval notes that appear before <USER_REQUEST>
   let prefix = "";
   if (reqMatch) {
     const before = text.slice(0, reqMatch.index).trim();
@@ -135,7 +135,6 @@ export function extractUserRequest(rawContent) {
   if (userReq) return userReq;
   if (prefix) return prefix;
 
-  // Fallback: strip known metadata tags if no <USER_REQUEST> wrapper
   return text
     .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "")
     .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "")
@@ -197,20 +196,23 @@ export function summarizeToolCall(tc) {
   return `\`${name}\``;
 }
 
-export function truncateForCard(text, maxChars = 900) {
-  const clean = String(text || "").trim();
-  if (clean.length <= maxChars) return clean;
-  return clean.slice(0, maxChars).trimEnd() + "\n\n… *(truncated — see full note)*";
+export function conciseSnippet(text, maxChars = 220) {
+  const oneLine = String(text || "")
+    .replace(/```[\s\S]*?```/g, "[code]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (oneLine.length <= maxChars) return oneLine;
+  return oneLine.slice(0, maxChars).trimEnd() + "…";
 }
 
-export function estimateCardHeight(text, width = 520, minHeight = 120, maxHeight = 560) {
-  const charsPerLine = Math.max(24, Math.floor((width - 48) / 8.2));
+export function estimateCardHeight(text, width = 560, minHeight = 120, maxHeight = 420) {
+  const charsPerLine = Math.max(24, Math.floor((width - 48) / 8.0));
   const lines = String(text || "").split(/\r?\n/);
   let visualLines = 0;
   for (const line of lines) {
     visualLines += Math.max(1, Math.ceil(line.length / charsPerLine));
   }
-  const estimated = Math.round(visualLines * 24 + 58);
+  const estimated = Math.round(visualLines * 24 + 56);
   return Math.max(minHeight, Math.min(maxHeight, estimated));
 }
 
@@ -407,48 +409,104 @@ export function listLocalConversations(brainDir = DEFAULT_BRAIN_DIR, limit = 15)
 }
 
 // ---------------------------------------------------------------------------
-// JSON Canvas 1.0 Generator (Vertical Top-to-Bottom Timeline)
+// Auto-Condensed Fallback Summary (when --summary-json is omitted)
 // ---------------------------------------------------------------------------
 
-export function buildCanvas({
+export function buildAutoSummary(parsed, { title = "", artifacts = [], maxCardChars = 320 } = {}) {
+  const turns = parsed.turns || [];
+  const firstPrompt = conciseSnippet(turns[0]?.prompt || "Antigravity conversation", 140);
+  const lastResp = conciseSnippet(turns[turns.length - 1]?.response || "", 160);
+  const tldr = lastResp ? `${firstPrompt} — Outcome: ${lastResp}` : firstPrompt;
+
+  // Group turns into at most 6 compact phases so long chats stay scannable
+  const maxPhases = 6;
+  const chunkSize = Math.max(1, Math.ceil(turns.length / maxPhases));
+  const phases = [];
+
+  for (let i = 0; i < turns.length; i += chunkSize) {
+    const slice = turns.slice(i, i + chunkSize);
+    const startIdx = slice[0].index;
+    const endIdx = slice[slice.length - 1].index;
+    const turnLabel = startIdx === endIdx ? `Turn ${startIdx}` : `Turns ${startIdx}–${endIdx}`;
+    const phaseNum = phases.length + 1;
+    const written = [...new Set(slice.flatMap((t) => t.writtenFiles || []))];
+    const matchedArtifacts = artifacts.filter((a) => written.includes(a.name)).map((a) => a.name);
+
+    const highlights = [];
+    for (const t of slice) {
+      if (t.response) {
+        highlights.push(conciseSnippet(t.response, Math.min(130, Math.floor(maxCardChars / 2))));
+      }
+    }
+    if (written.length > 0) {
+      highlights.push(`Updated: ${written.slice(0, 4).join(", ")}`);
+    }
+
+    phases.push({
+      title: `${phaseNum}. ${conciseSnippet(slice[0].prompt.replace(/^\/\w+\s*/, ""), 48)}`,
+      turns: turnLabel,
+      summary: conciseSnippet(slice[0].prompt, 160),
+      highlights: highlights.slice(0, 3),
+      artifacts: matchedArtifacts,
+    });
+  }
+
+  return {
+    title:
+      title ||
+      (turns[0]?.prompt || "Antigravity Conversation")
+        .split(/\r?\n/)[0]
+        .replace(/^\/\w+\s*/, "")
+        .slice(0, 60),
+    tldr: conciseSnippet(tldr, 260),
+    decisions: [],
+    phases,
+    nextSteps: [],
+    tags: [],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// JSON Canvas 1.0 Generator (v2 Concise At-a-Glance Milestone Board)
+// ---------------------------------------------------------------------------
+
+export function buildSummaryCanvas({
   title,
-  conversationId,
+  tldr,
   date,
   model,
-  turns,
-  totalToolCalls,
+  turnCount,
+  phases = [],
+  decisions = [],
+  nextSteps = [],
   artifacts = [],
   noteTitle,
   tags = [],
-  maxCardChars = 900,
 }) {
   const nodes = [];
   const edges = [];
 
   const MAIN_X = 0;
-  const MAIN_W = 520;
-  const ACTIONS_W = 480;
-  const ACTIONS_X = MAIN_X + Math.round((MAIN_W - ACTIONS_W) / 2);
-  const ARTIFACT_X = MAIN_X + MAIN_W + 120;
-  const ARTIFACT_W = 440;
-  const ARTIFACT_H = 380;
-  const GROUP_PAD_X = 36;
-  const GROUP_PAD_TOP = 44;
-  const GROUP_PAD_BOTTOM = 28;
-  const NODE_GAP_Y = 36;
-  const TURN_GAP_Y = 72;
+  const MAIN_W = 560;
+  const LEFT_W = 380;
+  const LEFT_X = MAIN_X - LEFT_W - 80;
+  const RIGHT_X = MAIN_X + MAIN_W + 90;
+  const RIGHT_W = 420;
+  const ARTIFACT_H = 340;
+  const GAP_Y = 52;
 
+  // 1. Executive Summary Header Card
   const tagLine = tags.map((t) => `#${t}`).join(" ");
-  const headerText = [
-    `# ${title}`,
-    `📅 ${date} · 🤖 \`${model}\` · 💬 ${turns.length} turns · 🔧 ${totalToolCalls} tools`,
-    tagLine ? `${tagLine}` : "",
-    `📄 Full Note: [[${noteTitle}]]`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const headerLines = [
+    `# 🧭 ${title}`,
+    `📅 ${date} · 🤖 \`${model}\` · 💬 ${turnCount} turns → ${phases.length} phases`,
+    tldr ? `**TL;DR:** ${tldr}` : "",
+    tagLine,
+    `📄 Full Summary: [[${noteTitle}]]`,
+  ].filter(Boolean);
+  const headerText = headerLines.join("\n\n");
+  const headerH = estimateCardHeight(headerText, MAIN_W, 170, 320);
 
-  const headerH = estimateCardHeight(headerText, MAIN_W, 150, 260);
   nodes.push({
     id: "node-header",
     type: "text",
@@ -459,133 +517,100 @@ export function buildCanvas({
     text: headerText,
   });
 
-  let cursorY = headerH + TURN_GAP_Y;
-  let prevSpineNodeId = "node-header";
-  const artifactLinkTargets = new Map(); // artifactName -> nodeId
-
-  for (const turn of turns) {
-    const groupTopY = cursorY;
-    let innerY = groupTopY + GROUP_PAD_TOP;
-
-    // 1. User Prompt Card (Cyan = "5")
-    const promptId = `t${turn.index}-prompt`;
-    const promptBody = `### 👤 Prompt ${turn.index}\n\n${truncateForCard(turn.prompt, maxCardChars)}`;
-    const promptH = estimateCardHeight(promptBody, MAIN_W, 120, 440);
+  // 2. Key Decisions Card (Left Branch, Orange = "2")
+  if (decisions.length > 0) {
+    const decText = `### 💡 Key Decisions\n\n${decisions.map((d) => `- ${d}`).join("\n")}`;
+    const decH = estimateCardHeight(decText, LEFT_W, 140, 420);
     nodes.push({
-      id: promptId,
+      id: "node-decisions",
+      type: "text",
+      x: LEFT_X,
+      y: 0,
+      width: LEFT_W,
+      height: decH,
+      color: "2",
+      text: decText,
+    });
+    edges.push({
+      id: "edge-header-decisions",
+      fromNode: "node-header",
+      fromSide: "left",
+      toNode: "node-decisions",
+      toSide: "right",
+      label: "decisions",
+    });
+  }
+
+  // 3. Milestone / Phase Spine (Cyan = "5", Final Phase = Green "4")
+  let cursorY = headerH + GAP_Y;
+  let prevNodeId = "node-header";
+  const artifactTargets = new Map();
+
+  phases.forEach((phase, idx) => {
+    const phaseId = `phase-${idx + 1}`;
+    const isFinal = idx === phases.length - 1;
+    const heading = phase.turns ? `### ${phase.title} *(${phase.turns})*` : `### ${phase.title}`;
+    const bullets = (phase.highlights || []).map((h) => `- ${h}`).join("\n");
+    const bodyParts = [heading, phase.summary || "", bullets].filter(Boolean);
+    const bodyText = bodyParts.join("\n\n");
+    const phaseH = estimateCardHeight(bodyText, MAIN_W, 130, 340);
+
+    nodes.push({
+      id: phaseId,
       type: "text",
       x: MAIN_X,
-      y: innerY,
+      y: cursorY,
       width: MAIN_W,
-      height: promptH,
-      color: "5",
-      text: promptBody,
+      height: phaseH,
+      color: isFinal ? "4" : "5",
+      text: bodyText,
     });
 
     edges.push({
-      id: `edge-${prevSpineNodeId}-${promptId}`,
-      fromNode: prevSpineNodeId,
+      id: `edge-${prevNodeId}-${phaseId}`,
+      fromNode: prevNodeId,
       fromSide: "bottom",
-      toNode: promptId,
+      toNode: phaseId,
       toSide: "top",
     });
 
-    let lastTurnNodeId = promptId;
-    innerY += promptH;
-
-    // 2. Grouped Actions Card (Yellow = "3")
-    if (turn.tools.length > 0) {
-      innerY += NODE_GAP_Y;
-      const actionsId = `t${turn.index}-actions`;
-      const shownTools = turn.tools.slice(0, 12).map((t) => `- ${t}`);
-      if (turn.tools.length > 12) {
-        shownTools.push(`- *… and ${turn.tools.length - 12} more tool calls*`);
-      }
-      const actionsBody = `### 🔧 Actions (${turn.tools.length})\n\n${shownTools.join("\n")}`;
-      const actionsH = estimateCardHeight(actionsBody, ACTIONS_W, 110, 400);
-      nodes.push({
-        id: actionsId,
-        type: "text",
-        x: ACTIONS_X,
-        y: innerY,
-        width: ACTIONS_W,
-        height: actionsH,
-        color: "3",
-        text: actionsBody,
-      });
-
-      edges.push({
-        id: `edge-${lastTurnNodeId}-${actionsId}`,
-        fromNode: lastTurnNodeId,
-        fromSide: "bottom",
-        toNode: actionsId,
-        toSide: "top",
-        label: "actions",
-      });
-
-      lastTurnNodeId = actionsId;
-      innerY += actionsH;
+    for (const artName of phase.artifacts || []) {
+      artifactTargets.set(artName, phaseId);
     }
 
-    // 3. Assistant Response Card (Green = "4")
-    if (turn.response) {
-      innerY += NODE_GAP_Y;
-      const respId = `t${turn.index}-response`;
-      const respBody = `### 🤖 Response ${turn.index}\n\n${truncateForCard(turn.response, maxCardChars)}`;
-      const respH = estimateCardHeight(respBody, MAIN_W, 120, 520);
-      nodes.push({
-        id: respId,
-        type: "text",
-        x: MAIN_X,
-        y: innerY,
-        width: MAIN_W,
-        height: respH,
-        color: "4",
-        text: respBody,
-      });
+    prevNodeId = phaseId;
+    cursorY += phaseH + GAP_Y;
+  });
 
-      edges.push({
-        id: `edge-${lastTurnNodeId}-${respId}`,
-        fromNode: lastTurnNodeId,
-        fromSide: "bottom",
-        toNode: respId,
-        toSide: "top",
-        label: "response",
-      });
-
-      lastTurnNodeId = respId;
-      innerY += respH;
-    }
-
-    // Track which turn produced which artifact
-    for (const writtenName of turn.writtenFiles) {
-      artifactLinkTargets.set(writtenName, lastTurnNodeId);
-    }
-
-    // Wrap the turn in a visual Group node (inserted before children so it renders behind them)
-    const groupHeight = innerY - groupTopY + GROUP_PAD_BOTTOM;
-    const groupNode = {
-      id: `group-t${turn.index}`,
-      type: "group",
-      x: MAIN_X - GROUP_PAD_X,
-      y: groupTopY,
-      width: MAIN_W + GROUP_PAD_X * 2,
-      height: groupHeight,
-      label: `Turn ${turn.index}`,
-    };
-    // Insert group node right before this turn's prompt node
-    const promptIdx = nodes.findIndex((n) => n.id === promptId);
-    nodes.splice(promptIdx, 0, groupNode);
-
-    prevSpineNodeId = lastTurnNodeId;
-    cursorY = groupTopY + groupHeight + TURN_GAP_Y;
+  // 4. Next Steps Card (Bottom, Yellow = "3")
+  if (nextSteps.length > 0) {
+    const nextText = `### ➡️ Next Steps\n\n${nextSteps.map((s) => `- [ ] ${s}`).join("\n")}`;
+    const nextH = estimateCardHeight(nextText, MAIN_W, 120, 300);
+    nodes.push({
+      id: "node-next-steps",
+      type: "text",
+      x: MAIN_X,
+      y: cursorY,
+      width: MAIN_W,
+      height: nextH,
+      color: "3",
+      text: nextText,
+    });
+    edges.push({
+      id: `edge-${prevNodeId}-next-steps`,
+      fromNode: prevNodeId,
+      fromSide: "bottom",
+      toNode: "node-next-steps",
+      toSide: "top",
+      label: "next",
+    });
   }
 
-  // 4. Artifact File Nodes branching to the right (Purple = "6")
+  // 5. Artifact File Nodes (Right Branch, Purple = "6")
   let artifactY = 0;
   artifacts.forEach((art, idx) => {
     const artNodeId = `artifact-${idx}`;
-    const sourceNodeId = artifactLinkTargets.get(art.name) || "node-header";
+    const sourceNodeId = artifactTargets.get(art.name) || "node-header";
     const sourceNode = nodes.find((n) => n.id === sourceNodeId);
     const desiredY = sourceNode ? Math.max(artifactY, sourceNode.y) : artifactY;
 
@@ -593,9 +618,9 @@ export function buildCanvas({
       id: artNodeId,
       type: "file",
       file: art.vaultRelativePath,
-      x: ARTIFACT_X,
+      x: RIGHT_X,
       y: desiredY,
-      width: ARTIFACT_W,
+      width: RIGHT_W,
       height: ARTIFACT_H,
       color: "6",
     });
@@ -609,28 +634,32 @@ export function buildCanvas({
       label: "artifact",
     });
 
-    artifactY = desiredY + ARTIFACT_H + 48;
+    artifactY = desiredY + ARTIFACT_H + 44;
   });
 
   return { nodes, edges };
 }
 
 // ---------------------------------------------------------------------------
-// Markdown Note & Central _Index.md Generator
+// Concise Markdown Note & Central _Index.md Generator
 // ---------------------------------------------------------------------------
 
 export function renderMarkdownNote({
   templatePath = TEMPLATE_PATH,
   title,
+  tldr,
   conversationId,
   date,
   exportedAt,
   model,
-  turns,
-  totalToolCalls,
+  turns = [],
+  phases = [],
+  decisions = [],
+  nextSteps = [],
   canvasFilename,
   artifacts = [],
   tags = [],
+  includeTranscript = false,
   includeThinking = false,
 }) {
   const template = fs.readFileSync(templatePath, "utf8");
@@ -640,47 +669,77 @@ export function renderMarkdownNote({
       ? artifacts.map((a) => `[[artifacts/${a.name}|${a.name}]]`).join(", ")
       : "None";
 
-  const turnBlocks = turns.map((turn) => {
-    const parts = [`### Turn ${turn.index}`, "", `#### 👤 Prompt`, "", turn.prompt];
-    if (turn.tools.length > 0) {
-      parts.push("", `> [!abstract]- Actions taken (${turn.tools.length})`);
-      for (const toolLine of turn.tools) {
-        parts.push(`> - ${toolLine}`);
+  const decisionsSection =
+    decisions.length > 0
+      ? `## Key Decisions\n\n${decisions.map((d) => `- ${d}`).join("\n")}`
+      : "";
+
+  const phasesMarkdown = phases
+    .map((p) => {
+      const heading = p.turns ? `### ${p.title} *(${p.turns})*` : `### ${p.title}`;
+      const lines = [heading];
+      if (p.summary) lines.push("", p.summary);
+      if (Array.isArray(p.highlights) && p.highlights.length > 0) {
+        lines.push("", ...p.highlights.map((h) => `- ${h}`));
       }
-    }
-    if (includeThinking && turn.thinking.length > 0) {
-      parts.push("", `> [!note]- Thinking`);
-      for (const th of turn.thinking) {
-        for (const l of th.split(/\r?\n/)) {
-          parts.push(`> ${l}`);
+      if (Array.isArray(p.artifacts) && p.artifacts.length > 0) {
+        const links = p.artifacts.map((a) => `[[artifacts/${a}|${a}]]`).join(", ");
+        lines.push("", `**Artifacts:** ${links}`);
+      }
+      return lines.join("\n");
+    })
+    .join("\n\n");
+
+  const nextStepsSection =
+    nextSteps.length > 0
+      ? `## Next Steps\n\n${nextSteps.map((s) => `- [ ] ${s}`).join("\n")}`
+      : "";
+
+  let transcriptSection = "";
+  if (includeTranscript && turns.length > 0) {
+    const rawTurns = turns.map((turn) => {
+      const parts = [`#### Turn ${turn.index}`, "", `**Prompt:** ${turn.prompt}`];
+      if (turn.tools.length > 0) {
+        parts.push("", `> [!abstract]- Actions (${turn.tools.length})`);
+        for (const toolLine of turn.tools) parts.push(`> - ${toolLine}`);
+      }
+      if (includeThinking && turn.thinking.length > 0) {
+        parts.push("", `> [!note]- Thinking`);
+        for (const th of turn.thinking) {
+          for (const l of th.split(/\r?\n/)) parts.push(`> ${l}`);
         }
       }
-    }
-    if (turn.response) {
-      parts.push("", `#### 🤖 Response`, "", turn.response);
-    }
-    return parts.join("\n");
-  });
+      if (turn.response) {
+        parts.push("", `**Response:** ${turn.response}`);
+      }
+      return parts.join("\n");
+    });
+    transcriptSection = `\n---\n\n## Raw Transcript\n\n${rawTurns.join("\n\n---\n\n")}\n`;
+  }
 
   const replacements = {
     "{{title}}": title.replace(/"/g, '\\"'),
+    "{{tldr}}": tldr || "Concise summary of this Antigravity conversation.",
     "{{conversation_id}}": conversationId,
     "{{date}}": date,
     "{{exported_at}}": exportedAt,
     "{{model}}": model,
     "{{turns}}": String(turns.length),
-    "{{tool_calls}}": String(totalToolCalls),
+    "{{phases_count}}": String(phases.length),
     "{{canvas_filename}}": canvasFilename,
     "{{tags_yaml}}": tagsYaml,
     "{{artifacts_inline}}": artifactsInline,
-    "{{turns_markdown}}": turnBlocks.join("\n\n---\n\n"),
+    "{{decisions_section}}": decisionsSection,
+    "{{phases_markdown}}": phasesMarkdown,
+    "{{next_steps_section}}": nextStepsSection,
+    "{{transcript_section}}": transcriptSection,
   };
 
   let output = template;
   for (const [token, val] of Object.entries(replacements)) {
     output = output.split(token).join(val);
   }
-  return output;
+  return output.replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
 
 export function updateIndexFile(indexPath, entry) {
@@ -694,13 +753,14 @@ export function updateIndexFile(indexPath, entry) {
     "",
     "# Antigravity Conversations Index",
     "",
-    "| Date | Conversation | Canvas | Model | Turns | Tags |",
-    "| :--- | :--- | :--- | :--- | :---: | :--- |",
+    "| Date | Conversation | Canvas | TL;DR | Tags |",
+    "| :--- | :--- | :--- | :--- | :--- |",
   ].join("\n");
 
   const tagStr = entry.tags.map((t) => `#${t}`).join(" ");
+  const tldrCell = conciseSnippet(entry.tldr || "", 110).replace(/\|/g, "\\|");
   const marker = `<!-- id:${entry.conversationId} -->`;
-  const newRow = `| ${entry.date} | [[${entry.noteLink}\\|${entry.title}]] ${marker} | [[${entry.canvasLink}\\|Canvas]] | \`${entry.model}\` | ${entry.turns} | ${tagStr} |`;
+  const newRow = `| ${entry.date} | [[${entry.noteLink}\\|${entry.title}]] ${marker} | [[${entry.canvasLink}\\|Canvas]] | ${tldrCell} | ${tagStr} |`;
 
   if (!fs.existsSync(indexPath)) {
     fs.mkdirSync(path.dirname(indexPath), { recursive: true });
@@ -710,13 +770,24 @@ export function updateIndexFile(indexPath, entry) {
 
   const existing = fs.readFileSync(indexPath, "utf8");
   const lines = existing.split(/\r?\n/);
-  const existingIdx = lines.findIndex((l) => l.includes(marker));
 
+  // Upgrade v1 header to v2 header if present
+  const updatedLines = lines.map((l) => {
+    if (l === "| Date | Conversation | Canvas | Model | Turns | Tags |") {
+      return "| Date | Conversation | Canvas | TL;DR | Tags |";
+    }
+    if (l === "| :--- | :--- | :--- | :--- | :---: | :--- |") {
+      return "| :--- | :--- | :--- | :--- | :--- |";
+    }
+    return l;
+  });
+
+  const existingIdx = updatedLines.findIndex((l) => l.includes(marker));
   if (existingIdx !== -1) {
-    lines[existingIdx] = newRow;
-    fs.writeFileSync(indexPath, lines.join("\n").trimEnd() + "\n", "utf8");
+    updatedLines[existingIdx] = newRow;
+    fs.writeFileSync(indexPath, updatedLines.join("\n").trimEnd() + "\n", "utf8");
   } else {
-    fs.writeFileSync(indexPath, existing.trimEnd() + "\n" + newRow + "\n", "utf8");
+    fs.writeFileSync(indexPath, updatedLines.join("\n").trimEnd() + "\n" + newRow + "\n", "utf8");
   }
   return indexPath;
 }
@@ -729,6 +800,8 @@ export function exportConversation({
   conversationId,
   title = "",
   extraTags = [],
+  summaryData = null,
+  includeTranscript = null,
   vaultPath = "",
   exportSubfolder = "",
   brainDir = DEFAULT_BRAIN_DIR,
@@ -759,51 +832,68 @@ export function exportConversation({
   const parsed = parseTranscript(transcriptPath, fullTranscriptPath);
   const date = parsed.createdAt.slice(0, 10);
   const exportedAt = new Date().toISOString();
+  const rawArtifacts = discoverArtifacts(convDir);
 
-  const rawTitle =
-    title ||
-    (parsed.turns[0]?.prompt || "Antigravity Conversation")
-      .split(/\r?\n/)[0]
-      .replace(/^\/\w+\s*/, "")
-      .slice(0, 60);
-  const safeTitle = sanitizeFilename(rawTitle, `Conversation ${conversationId.slice(0, 8)}`);
+  const summary = summaryData
+    ? {
+        title: title || summaryData.title || "",
+        tldr: summaryData.tldr || "",
+        decisions: Array.isArray(summaryData.decisions) ? summaryData.decisions : [],
+        phases: Array.isArray(summaryData.phases) ? summaryData.phases : [],
+        nextSteps: Array.isArray(summaryData.nextSteps) ? summaryData.nextSteps : [],
+        tags: Array.isArray(summaryData.tags) ? summaryData.tags : [],
+      }
+    : buildAutoSummary(parsed, {
+        title,
+        artifacts: rawArtifacts,
+        maxCardChars: cfg.maxCardChars || 320,
+      });
+
+  const safeTitle = sanitizeFilename(summary.title || title, `Conversation ${conversationId.slice(0, 8)}`);
   const subfolder = exportSubfolder || cfg.exportSubfolder || "Antigravity/Conversations";
   const folderName = `${date} - ${safeTitle}`;
   const noteFilename = `${safeTitle}.md`;
   const canvasFilename = `${safeTitle}.canvas`;
 
-  const tags = normalizeTags(cfg.defaultTags, extraTags);
-  const rawArtifacts = discoverArtifacts(convDir);
+  const tags = normalizeTags(cfg.defaultTags, [...(summary.tags || []), ...extraTags]);
   const artifacts = rawArtifacts.map((art) => ({
     ...art,
     vaultRelativePath: toPosixPath(path.join(subfolder, folderName, "artifacts", art.name)),
   }));
 
-  const canvasData = buildCanvas({
+  const canvasData = buildSummaryCanvas({
     title: safeTitle,
-    conversationId,
+    tldr: summary.tldr,
     date,
     model: parsed.model,
-    turns: parsed.turns,
-    totalToolCalls: parsed.totalToolCalls,
+    turnCount: parsed.turns.length,
+    phases: summary.phases,
+    decisions: summary.decisions,
+    nextSteps: summary.nextSteps,
     artifacts,
     noteTitle: safeTitle,
     tags,
-    maxCardChars: cfg.maxCardChars || 900,
   });
+
+  const shouldIncludeTranscript =
+    includeTranscript !== null ? Boolean(includeTranscript) : Boolean(cfg.includeTranscript);
 
   const markdownContent = renderMarkdownNote({
     templatePath,
     title: safeTitle,
+    tldr: summary.tldr,
     conversationId,
     date,
     exportedAt,
     model: parsed.model,
     turns: parsed.turns,
-    totalToolCalls: parsed.totalToolCalls,
+    phases: summary.phases,
+    decisions: summary.decisions,
+    nextSteps: summary.nextSteps,
     canvasFilename,
     artifacts,
     tags,
+    includeTranscript: shouldIncludeTranscript,
     includeThinking: Boolean(cfg.includeThinking),
   });
 
@@ -813,7 +903,11 @@ export function exportConversation({
     date,
     model: parsed.model,
     turns: parsed.turns.length,
-    toolCalls: parsed.totalToolCalls,
+    phases: summary.phases.length,
+    decisions: summary.decisions.length,
+    nextSteps: summary.nextSteps.length,
+    usedSummaryJson: Boolean(summaryData),
+    includeTranscript: shouldIncludeTranscript,
     tags,
     nodeCount: canvasData.nodes.length,
     edgeCount: canvasData.edges.length,
@@ -850,8 +944,7 @@ export function exportConversation({
       conversationId,
       date,
       title: safeTitle,
-      model: parsed.model,
-      turns: parsed.turns.length,
+      tldr: summary.tldr,
       tags,
       noteLink: toPosixPath(path.join(folderName, safeTitle)),
       canvasLink: toPosixPath(path.join(folderName, canvasFilename)),
@@ -878,6 +971,7 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--detect-vaults") opts.detectVaults = true;
     else if (arg === "--dry-run") opts.dryRun = true;
+    else if (arg === "--include-transcript") opts.includeTranscript = true;
     else if (arg === "--list") {
       const next = argv[i + 1];
       if (next && !next.startsWith("--") && /^\d+$/.test(next)) {
@@ -888,6 +982,7 @@ function parseArgs(argv) {
       }
     } else if (arg === "--set-vault") opts.setVault = argv[++i];
     else if (arg === "--conversation-id") opts.conversationId = argv[++i];
+    else if (arg === "--summary-json") opts.summaryJson = argv[++i];
     else if (arg === "--title") opts.title = argv[++i];
     else if (arg === "--tags") opts.tags = argv[++i];
     else if (arg === "--vault") opts.vault = argv[++i];
@@ -906,8 +1001,10 @@ function main() {
   --set-vault <path>           Save default Obsidian vault path into config.json
   --list [limit]               List recent local Antigravity conversations
   --conversation-id <id>       Conversation ID (defaults to ANTIGRAVITY_CONVERSATION_ID)
-  --title <title>              Custom title for the exported note & canvas
+  --summary-json <path>        Path to concise structured summary JSON (recommended)
+  --title <title>              Custom title override
   --tags <tag1,tag2>           Comma-separated topic tags to add
+  --include-transcript         Append raw turn-by-turn transcript to Markdown note
   --vault <path>               Override Obsidian vault path
   --subfolder <rel/path>       Override export subfolder (default: Antigravity/Conversations)
   --dry-run                    Parse and print stats without writing files`);
@@ -930,6 +1027,11 @@ function main() {
     return;
   }
 
+  let summaryData = null;
+  if (opts.summaryJson) {
+    summaryData = JSON.parse(fs.readFileSync(opts.summaryJson, "utf8"));
+  }
+
   const conversationId = opts.conversationId || process.env.ANTIGRAVITY_CONVERSATION_ID || "";
   const extraTags = opts.tags ? opts.tags.split(",").map((s) => s.trim()).filter(Boolean) : [];
 
@@ -937,6 +1039,8 @@ function main() {
     conversationId,
     title: opts.title || "",
     extraTags,
+    summaryData,
+    includeTranscript: opts.includeTranscript ? true : null,
     vaultPath: opts.vault || "",
     exportSubfolder: opts.subfolder || "",
     dryRun: Boolean(opts.dryRun),

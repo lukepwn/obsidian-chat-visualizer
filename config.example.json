@@ -2,7 +2,8 @@
   "vaultPath": "",
   "exportSubfolder": "Antigravity/Conversations",
   "includeThinking": false,
-  "maxCardChars": 900,
+  "includeTranscript": false,
+  "maxCardChars": 320,
   "updateIndex": true,
   "defaultTags": [
     "antigravity",

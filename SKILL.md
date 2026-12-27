@@ -2,62 +2,86 @@
 name: obsidian-conversation-canvas
 description: >-
   Export an Antigravity conversation (current or past) into an Obsidian vault as
-  a Markdown summary note with YAML properties/tags and a vertical turn-by-turn
-  Obsidian Canvas (.canvas) board showing prompts, grouped tool actions,
-  assistant responses, and artifacts. Use when the user asks to visualize a
-  chat, export a conversation to Obsidian, create an Obsidian canvas from a
-  conversation, or list/export past Antigravity chats.
+  a concise, at-a-glance Markdown summary note (with YAML properties/tags) and a
+  compact Milestone/Phase Obsidian Canvas (.canvas) board. Use when the user
+  asks to visualize a chat, summarize a conversation into Obsidian, create an
+  Obsidian canvas from a conversation, or list/export past Antigravity chats.
 ---
 
-# Obsidian Conversation Canvas Exporter
+# Obsidian Conversation Canvas Exporter (v2 — Concise Summary)
 
-Export local Antigravity conversation transcripts (`transcript.jsonl`) and artifacts into an Obsidian vault as linked Markdown notes (`.md`), native Obsidian Canvas boards (`.canvas`), and a central `_Index.md` tracker.
+Export Antigravity conversations into an Obsidian vault as a **scannable, at-a-glance visual summary** (`.canvas`), a **concise executive Markdown note** (`.md`), and an auto-updated `_Index.md` dashboard—avoiding verbose word-for-word chat dumps.
 
 ## Prerequisites & First-Time Setup
 
-1. Check if `config.json` exists in this skill directory (`C:\Users\lukep\.gemini\config\skills\obsidian-conversation-canvas\config.json` on Windows, or `~/.gemini/config/skills/obsidian-conversation-canvas/config.json` on macOS/Linux) and has a non-empty `vaultPath`.
-2. If `vaultPath` is not configured yet, run vault auto-detection:
+1. Check if `config.json` exists in this skill directory and has a non-empty `vaultPath`.
+2. If not configured, auto-detect local Obsidian vaults (including Obsidian Sync Remote Vaults' local synced folders):
    ```powershell
    node "<skill-dir>/scripts/export_conversation.mjs" --detect-vaults
    ```
-3. Confirm the vault path with the user (note: Obsidian Sync "Remote Vaults" always have a local synced folder on disk), then save it:
+3. Confirm the vault path with the user, then save it:
    ```powershell
    node "<skill-dir>/scripts/export_conversation.mjs" --set-vault "<chosen-vault-path>"
    ```
 
 ## Exporting a Conversation
 
-### 1. Choose the conversation
-- **Current conversation (default)**: Use `$ANTIGRAVITY_CONVERSATION_ID` (or pass `--conversation-id "<id>"`).
-- **Past conversation**: List recent local conversations first so the user can choose:
+### 1. Identify the conversation
+- **Current conversation (default)**: Use `$ANTIGRAVITY_CONVERSATION_ID`.
+- **Past conversation**: List recent local chats first and read the target `transcript.jsonl` to synthesize its summary:
   ```powershell
   node "<skill-dir>/scripts/export_conversation.mjs" --list 15
   ```
 
-### 2. Pick a concise title and 2–4 topic tags
-Before running the exporter, synthesize:
-- A clean human-readable `--title` (e.g. `"Obsidian Conversation Visualizer Planning"`).
-- 2–4 concise lowercase topic tags via `--tags` (e.g. `"topic/obsidian,topic/planning,topic/skills"`).
+### 2. Synthesize a concise summary JSON (Required for best results)
+Write a temporary JSON file (e.g. in your scratch directory) with the following schema:
+
+```json
+{
+  "title": "Short descriptive title (3–6 words)",
+  "tldr": "1–2 sentence executive summary of the goal and final outcome.",
+  "tags": ["topic/example", "topic/workflow"],
+  "decisions": [
+    "Key decision or takeaway (under 15 words)",
+    "Another important trade-off or choice"
+  ],
+  "phases": [
+    {
+      "title": "1. Scope & Requirements",
+      "turns": "Turns 1–2",
+      "summary": "1-sentence summary of what happened in this milestone.",
+      "highlights": [
+        "Concise outcome or key action (no raw tool logs)",
+        "Another meaningful bullet"
+      ],
+      "artifacts": ["implementation_plan.md"]
+    }
+  ],
+  "nextSteps": [
+    "Optional pending follow-up or action item"
+  ]
+}
+```
+
+**Conciseness Rules (strictly follow):**
+- Collapse any conversation—even 30+ turns—into **3 to 6 logical Phases / Milestones**. Never create 1 card per raw turn on long chats.
+- Keep `tldr` to **1–2 sentences**.
+- Keep each phase `summary` to **1 sentence** and `highlights` to **2–4 crisp bullets** (under ~15 words each).
+- Do **not** copy raw prompts, verbatim assistant prose, or routine tool calls (`read_file`, status checks, retries). Focus on *what was decided, built, and verified*.
+- Include 2–4 lowercase topic tags (`topic/<name>`).
 
 ### 3. Run the exporter
 ```powershell
 node "<skill-dir>/scripts/export_conversation.mjs" `
   --conversation-id "<conversation-id>" `
-  --title "<Title>" `
-  --tags "topic/example,topic/workflow"
+  --summary-json "<path-to-summary.json>"
 ```
 
 Optional flags:
-- `--vault "<path>"`: Override the vault path from `config.json`.
-- `--subfolder "<relative/path>"`: Override the export subfolder (default `Antigravity/Conversations`).
-- `--dry-run`: Parse and print JSON stats without writing any files.
+- `--include-transcript`: Append the raw turn-by-turn log at the bottom of the Markdown note (off by default).
+- `--vault "<path>"`: Override `vaultPath` from `config.json`.
+- `--subfolder "<relative/path>"`: Override `exportSubfolder` (default `Antigravity/Conversations`).
+- `--dry-run`: Validate and print JSON stats without writing files.
 
 ### 4. Verify & Report
-The script prints a JSON summary containing `notePath`, `canvasPath`, `indexPath`, `artifactPaths`, `turns`, `toolCalls`, `nodeCount`, and `edgeCount`.
-- Verify the command exited with code `0` and all output files exist.
-- Share clickable file links to the generated `.md` note, `.canvas` file, and `_Index.md` tracker.
-
-## Customization
-
-- **Note layout & YAML properties**: Edit [note_template.md](./resources/note_template.md).
-- **Defaults & tags**: Edit `config.json` (copied from [config.example.json](./config.example.json)).
+Verify exit code `0` and share clickable links to the generated `.canvas`, `.md`, and `_Index.md` files.
