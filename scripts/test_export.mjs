@@ -101,21 +101,22 @@ test("buildSummaryCanvas creates compact non-overlapping milestone layout with l
     assert.ok(ids.has(edge.toNode), `Edge toNode exists: ${edge.toNode}`);
   }
 
-  // Spine cards (x === 0) must not overlap vertically
+  // Spine cards (x === 0) must have >= 100px vertical spacing so arrow labels stay visible
   const spineCards = canvas.nodes
     .filter((n) => n.type === "text" && n.x === 0)
     .sort((a, b) => a.y - b.y);
   assert.equal(spineCards.length, 4); // header + 2 phases + nextSteps
   for (let i = 1; i < spineCards.length; i++) {
     const prevBottom = spineCards[i - 1].y + spineCards[i - 1].height;
-    assert.ok(spineCards[i].y >= prevBottom, `Spine card ${spineCards[i].id} overlaps previous`);
+    assert.ok(spineCards[i].y - prevBottom >= 100, `Spine card ${spineCards[i].id} needs >=100px gap`);
   }
 
-  // Left decisions card & right artifact node exist
+  // Left decisions card & right compact artifact link card exist with generous horizontal gap
   const decNode = canvas.nodes.find((n) => n.id === "node-decisions");
-  assert.ok(decNode && decNode.x < 0, "Decisions card should branch left");
-  const artNode = canvas.nodes.find((n) => n.type === "file");
-  assert.ok(artNode && artNode.x > 500, "Artifact file node should branch right");
+  assert.ok(decNode && decNode.x + decNode.width <= -140, "Decisions card should branch left with >=140px gap");
+  const artNode = canvas.nodes.find((n) => n.id.startsWith("artifacts-"));
+  assert.ok(artNode && artNode.type === "text" && artNode.x >= 700, "Compact artifact link card should branch right");
+  assert.match(artNode.text, /\[\[.*plan\.md\|plan\.md\]\]/);
 });
 
 test("exportConversation writes concise note without verbatim transcript by default, and includes it when requested", () => {
@@ -148,7 +149,7 @@ test("exportConversation writes concise note without verbatim transcript by defa
 
   const summaryData = {
     title: "Concise Demo",
-    tldr: "Quick 1-sentence executive overview.",
+    summary: "Quick 1-sentence executive overview.",
     tags: ["topic/demo"],
     decisions: ["Keep notes concise"],
     phases: [
@@ -171,6 +172,7 @@ test("exportConversation writes concise note without verbatim transcript by defa
   });
 
   const conciseNote = fs.readFileSync(res.notePath, "utf8");
+  assert.match(conciseNote, /> \[!summary\] Summary/);
   assert.match(conciseNote, /Quick 1-sentence executive overview\./);
   assert.match(conciseNote, /## Key Decisions/);
   assert.match(conciseNote, /## Journey \(At a Glance\)/);

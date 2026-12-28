@@ -458,7 +458,7 @@ export function buildAutoSummary(parsed, { title = "", artifacts = [], maxCardCh
         .split(/\r?\n/)[0]
         .replace(/^\/\w+\s*/, "")
         .slice(0, 60),
-    tldr: conciseSnippet(tldr, 260),
+    summary: conciseSnippet(tldr, 260),
     decisions: [],
     phases,
     nextSteps: [],
@@ -472,6 +472,7 @@ export function buildAutoSummary(parsed, { title = "", artifacts = [], maxCardCh
 
 export function buildSummaryCanvas({
   title,
+  summary,
   tldr,
   date,
   model,
@@ -486,21 +487,21 @@ export function buildSummaryCanvas({
   const nodes = [];
   const edges = [];
 
+  const summaryText = summary || tldr || "";
   const MAIN_X = 0;
   const MAIN_W = 560;
   const LEFT_W = 380;
-  const LEFT_X = MAIN_X - LEFT_W - 80;
-  const RIGHT_X = MAIN_X + MAIN_W + 90;
-  const RIGHT_W = 420;
-  const ARTIFACT_H = 340;
-  const GAP_Y = 52;
+  const LEFT_X = MAIN_X - LEFT_W - 150;
+  const RIGHT_X = MAIN_X + MAIN_W + 160;
+  const RIGHT_W = 340;
+  const GAP_Y = 110;
 
   // 1. Executive Summary Header Card
   const tagLine = tags.map((t) => `#${t}`).join(" ");
   const headerLines = [
     `# 🧭 ${title}`,
     `📅 ${date} · 🤖 \`${model}\` · 💬 ${turnCount} turns → ${phases.length} phases`,
-    tldr ? `**TL;DR:** ${tldr}` : "",
+    summaryText ? `**Summary:** ${summaryText}` : "",
     tagLine,
     `📄 Full Summary: [[${noteTitle}]]`,
   ].filter(Boolean);
@@ -606,23 +607,36 @@ export function buildSummaryCanvas({
     });
   }
 
-  // 5. Artifact File Nodes (Right Branch, Purple = "6")
-  let artifactY = 0;
-  artifacts.forEach((art, idx) => {
-    const artNodeId = `artifact-${idx}`;
+  // 5. Compact Artifact Link Cards (Right Branch, Purple = "6")
+  // Group artifacts by their source phase/node so the right column stays crisp and clickable
+  const groupedArtifacts = new Map();
+  for (const art of artifacts) {
     const sourceNodeId = artifactTargets.get(art.name) || "node-header";
+    if (!groupedArtifacts.has(sourceNodeId)) groupedArtifacts.set(sourceNodeId, []);
+    groupedArtifacts.get(sourceNodeId).push(art);
+  }
+
+  let artifactY = 0;
+  let artGroupIdx = 0;
+  for (const [sourceNodeId, groupArts] of groupedArtifacts.entries()) {
+    const artNodeId = `artifacts-${artGroupIdx++}`;
     const sourceNode = nodes.find((n) => n.id === sourceNodeId);
     const desiredY = sourceNode ? Math.max(artifactY, sourceNode.y) : artifactY;
 
+    const heading = groupArts.length === 1 ? "### 📄 Artifact" : `### 📄 Artifacts (${groupArts.length})`;
+    const links = groupArts.map((a) => `- [[${a.vaultRelativePath}|${a.name}]]`).join("\n");
+    const artText = `${heading}\n\n${links}`;
+    const artH = estimateCardHeight(artText, RIGHT_W, 110, 240);
+
     nodes.push({
       id: artNodeId,
-      type: "file",
-      file: art.vaultRelativePath,
+      type: "text",
       x: RIGHT_X,
       y: desiredY,
       width: RIGHT_W,
-      height: ARTIFACT_H,
+      height: artH,
       color: "6",
+      text: artText,
     });
 
     edges.push({
@@ -631,11 +645,11 @@ export function buildSummaryCanvas({
       fromSide: "right",
       toNode: artNodeId,
       toSide: "left",
-      label: "artifact",
+      label: groupArts.length === 1 ? "artifact" : "artifacts",
     });
 
-    artifactY = desiredY + ARTIFACT_H + 44;
-  });
+    artifactY = desiredY + artH + 72;
+  }
 
   return { nodes, edges };
 }
@@ -647,6 +661,7 @@ export function buildSummaryCanvas({
 export function renderMarkdownNote({
   templatePath = TEMPLATE_PATH,
   title,
+  summary,
   tldr,
   conversationId,
   date,
@@ -663,6 +678,7 @@ export function renderMarkdownNote({
   includeThinking = false,
 }) {
   const template = fs.readFileSync(templatePath, "utf8");
+  const summaryText = summary || tldr || "Concise summary of this Antigravity conversation.";
   const tagsYaml = tags.map((t) => `  - ${t}`).join("\n");
   const artifactsInline =
     artifacts.length > 0
@@ -719,7 +735,8 @@ export function renderMarkdownNote({
 
   const replacements = {
     "{{title}}": title.replace(/"/g, '\\"'),
-    "{{tldr}}": tldr || "Concise summary of this Antigravity conversation.",
+    "{{summary}}": summaryText,
+    "{{tldr}}": summaryText,
     "{{conversation_id}}": conversationId,
     "{{date}}": date,
     "{{exported_at}}": exportedAt,
@@ -753,14 +770,14 @@ export function updateIndexFile(indexPath, entry) {
     "",
     "# Antigravity Conversations Index",
     "",
-    "| Date | Conversation | Canvas | TL;DR | Tags |",
+    "| Date | Conversation | Canvas | Summary | Tags |",
     "| :--- | :--- | :--- | :--- | :--- |",
   ].join("\n");
 
   const tagStr = entry.tags.map((t) => `#${t}`).join(" ");
-  const tldrCell = conciseSnippet(entry.tldr || "", 110).replace(/\|/g, "\\|");
+  const summaryCell = conciseSnippet(entry.summary || entry.tldr || "", 110).replace(/\|/g, "\\|");
   const marker = `<!-- id:${entry.conversationId} -->`;
-  const newRow = `| ${entry.date} | [[${entry.noteLink}\\|${entry.title}]] ${marker} | [[${entry.canvasLink}\\|Canvas]] | ${tldrCell} | ${tagStr} |`;
+  const newRow = `| ${entry.date} | [[${entry.noteLink}\\|${entry.title}]] ${marker} | [[${entry.canvasLink}\\|Canvas]] | ${summaryCell} | ${tagStr} |`;
 
   if (!fs.existsSync(indexPath)) {
     fs.mkdirSync(path.dirname(indexPath), { recursive: true });
@@ -771,10 +788,13 @@ export function updateIndexFile(indexPath, entry) {
   const existing = fs.readFileSync(indexPath, "utf8");
   const lines = existing.split(/\r?\n/);
 
-  // Upgrade v1 header to v2 header if present
+  // Upgrade older headers to Summary header if present
   const updatedLines = lines.map((l) => {
-    if (l === "| Date | Conversation | Canvas | Model | Turns | Tags |") {
-      return "| Date | Conversation | Canvas | TL;DR | Tags |";
+    if (
+      l === "| Date | Conversation | Canvas | Model | Turns | Tags |" ||
+      l === "| Date | Conversation | Canvas | TL;DR | Tags |"
+    ) {
+      return "| Date | Conversation | Canvas | Summary | Tags |";
     }
     if (l === "| :--- | :--- | :--- | :--- | :---: | :--- |") {
       return "| :--- | :--- | :--- | :--- | :--- |";
@@ -837,7 +857,7 @@ export function exportConversation({
   const summary = summaryData
     ? {
         title: title || summaryData.title || "",
-        tldr: summaryData.tldr || "",
+        summary: summaryData.summary || summaryData.tldr || "",
         decisions: Array.isArray(summaryData.decisions) ? summaryData.decisions : [],
         phases: Array.isArray(summaryData.phases) ? summaryData.phases : [],
         nextSteps: Array.isArray(summaryData.nextSteps) ? summaryData.nextSteps : [],
@@ -863,7 +883,7 @@ export function exportConversation({
 
   const canvasData = buildSummaryCanvas({
     title: safeTitle,
-    tldr: summary.tldr,
+    summary: summary.summary,
     date,
     model: parsed.model,
     turnCount: parsed.turns.length,
@@ -881,7 +901,7 @@ export function exportConversation({
   const markdownContent = renderMarkdownNote({
     templatePath,
     title: safeTitle,
-    tldr: summary.tldr,
+    summary: summary.summary,
     conversationId,
     date,
     exportedAt,
@@ -944,7 +964,7 @@ export function exportConversation({
       conversationId,
       date,
       title: safeTitle,
-      tldr: summary.tldr,
+      summary: summary.summary,
       tags,
       noteLink: toPosixPath(path.join(folderName, safeTitle)),
       canvasLink: toPosixPath(path.join(folderName, canvasFilename)),

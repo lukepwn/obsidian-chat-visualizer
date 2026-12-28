@@ -3,17 +3,17 @@
 An on-demand [Antigravity](https://antigravity.google) skill that distills any Antigravity conversation (short or 50+ turns) into a **concise, at-a-glance Obsidian visual**—no word-for-word chat dumps:
 
 1. **A compact native Obsidian Canvas board (`.canvas`)** using [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/) (zero Obsidian plugins required):
-   - **Executive Header Card**: Title, metadata, `#tags`, `[[Note]]` link, and 1–2 sentence **TL;DR**
+   - **Executive Header Card**: Title, metadata, `#tags`, `[[Note]]` link, and 1–2 sentence **Summary**
    - **Key Decisions Card** (branching left): Crisp bulleted takeaways
    - **3–6 Milestone / Phase Cards** (vertical spine): 1-sentence summary + 2–4 short bullets per phase
-   - **Artifact File Nodes** (branching right): Embedded `.md`/image artifacts created during the chat
+   - **Artifact Link Cards** (branching right): Compact cards with clickable links to `.md`/image artifacts created during the chat
    - **Next Steps Card** (bottom): Optional checklist of open follow-ups
-2. **A concise Markdown summary note (`.md`)** with Obsidian YAML Properties, nested tags, TL;DR, Key Decisions, Phase Breakdown, and Next Steps.
-3. **A central `_Index.md` dashboard** inside `Antigravity/Conversations/` tracking every export with its TL;DR, Note link, Canvas link, and tags.
+2. **A concise Markdown summary note (`.md`)** with Obsidian YAML Properties, nested tags, Summary, Key Decisions, Phase Breakdown, and Next Steps.
+3. **A central `_Index.md` dashboard** inside `Antigravity/Conversations/` tracking every export with its Summary, Note link, Canvas link, and tags.
 
 ```mermaid
 flowchart TD
-    H["🧭 Executive Summary<br/>Title · Metadata · #tags · TL;DR"]
+    H["🧭 Executive Summary<br/>Title · Metadata · #tags · Summary"]
     D["💡 Key Decisions (Left)"]
     P1["1. Requirements & Scope"]
     P2["2. Architecture & Plan"]

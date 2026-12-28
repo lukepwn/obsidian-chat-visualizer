@@ -39,7 +39,7 @@ Write a temporary JSON file (e.g. in your scratch directory) with the following 
 ```json
 {
   "title": "Short descriptive title (3–6 words)",
-  "tldr": "1–2 sentence executive summary of the goal and final outcome.",
+  "summary": "1–2 sentence executive summary of the goal and final outcome.",
   "tags": ["topic/example", "topic/workflow"],
   "decisions": [
     "Key decision or takeaway (under 15 words)",
@@ -65,7 +65,7 @@ Write a temporary JSON file (e.g. in your scratch directory) with the following 
 
 **Conciseness Rules (strictly follow):**
 - Collapse any conversation—even 30+ turns—into **3 to 6 logical Phases / Milestones**. Never create 1 card per raw turn on long chats.
-- Keep `tldr` to **1–2 sentences**.
+- Keep `summary` to **1–2 sentences**.
 - Keep each phase `summary` to **1 sentence** and `highlights` to **2–4 crisp bullets** (under ~15 words each).
 - Do **not** copy raw prompts, verbatim assistant prose, or routine tool calls (`read_file`, status checks, retries). Focus on *what was decided, built, and verified*.
 - Include 2–4 lowercase topic tags (`topic/<name>`).

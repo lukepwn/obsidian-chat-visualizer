@@ -16,8 +16,8 @@ tags:
 
 # {{title}}
 
-> [!summary] TL;DR
-> {{tldr}}
+> [!summary] Summary
+> {{summary}}
 >
 > **Visual Board:** [[{{canvas_filename}}]] · **All Exports:** [[_Index|Antigravity Index]]
 
